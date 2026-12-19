@@ -186,16 +186,33 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             {
                 // Unwrap statement
                 IExpressionStatementOperation statement => TransferOperation(analysisContext, state, statement.Operation, cancellationToken, out transferState),
-                // Deconstruct Assignments (x, y) = (1, 2);
+                // Discard Assignment (e.g. _ = x = 1;)
+                IAssignmentOperation discardAssign when
+                    discardAssign.Target is IDiscardOperation
+                    => TransferOperation(analysisContext, state, discardAssign.Value, cancellationToken, out transferState),
+                // Deconstruct Assignments (e.g. (x, y) = (1, 2);)
                 IDeconstructionAssignmentOperation deconstruct => HandleDeconstructAssignment(analysisContext, state, deconstruct, cancellationToken, out transferState),
+                // Compound Assignments (e.g. x += 1;)
+                ICompoundAssignmentOperation compound => HandleCompoundAssignment(analysisContext, state, compound, cancellationToken, out transferState),
+                // Coalesce Assignment (e.g. x ??= 1;)
+                // Not represented as an ICoalesceAssignmentOperation in the CFG -> workaround
+                IAssignmentOperation coalesce when
+                    coalesce.Syntax.IsKind(SyntaxKind.CoalesceAssignmentExpression)
+                    => HandleCoalesceAssignment(analysisContext, state, coalesce, cancellationToken, out transferState),
                 // Variable Declaration or Assignment (e.g., x = new Foo(); or y = x;)
-                IAssignmentOperation assign => HandleAssignment(analysisContext, state, assign, cancellationToken, out transferState),
+                ISimpleAssignmentOperation assign => HandleSimpleAssignment(analysisContext, state, assign, cancellationToken, out transferState),
                 // Invocation (e.g. x.Func(); x.Func(out var y);)
                 IInvocationOperation invocation => HandleInvocation(analysisContext, state, invocation, cancellationToken, out transferState),
                 // FlowCaptures (automatic CFG temporary values)
                 IFlowCaptureOperation flowCapture => HandleFlowCapture(analysisContext, state, flowCapture, cancellationToken, out transferState),
                 // Postfix/Prefix increment/decrement (e.g x++;)
                 IIncrementOrDecrementOperation incrementOrDecrement => HandleIncrementOrDecrement(analysisContext, state, incrementOrDecrement, cancellationToken, out transferState),
+                // Binary operation in branch (e.g. x > y++)
+                IBinaryOperation binary => HandleBinary(analysisContext, state, binary, cancellationToken, out transferState),
+                // Is pattern in declaration (e.g. x is var y)
+                IIsPatternOperation isPattern when
+                    isPattern.Pattern is IDeclarationPatternOperation declaration
+                    => HandleIsPatternDeclaration(analysisContext, state, isPattern, declaration, cancellationToken, out transferState),
                 // TODO: Add handlers for other operation types if needed
                 _ => state
             };
@@ -223,9 +240,15 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                 case ICollectionExpressionOperation: //x = [1,2,3];
                 case IOperation { Syntax: StackAllocArrayCreationExpressionSyntax }: //x = stackalloc new int[10];
                 case IBinaryOperation: //x = a + b;
-                case IOperation arrayOperation
-                    when arrayOperation.FindChilds<IArrayElementReferenceOperation>().Any(): //x = arr[0]; x = arr[0].X;
+                case IUnaryOperation: //x = -x;
+                case IOperation arrayOperation when
+                    arrayOperation.FindChilds<IArrayElementReferenceOperation>().Any() || //x = arr[0]; x = arr[0].X;
+                    arrayOperation.FindChilds<IImplicitIndexerReferenceOperation>().Any(): //x = char[0]; 
                 case ICaughtExceptionOperation: // catch(Exception ex)
+                case IIsPatternOperation: //x = x is {Prop: 10}
+                case IIsTypeOperation: //x = obj is bool;
+                case ITypeOfOperation: //x = typeof(int);
+                case ISizeOfOperation: //x = sizeof(int);
                 {
                     var creation = value.IgnoreCasts();
                     var creationType = value.Type; //Type with casts!
@@ -247,7 +270,6 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     var sourceTupleValues = tuple.Elements.Select((tupleElement, index) =>
                     {
                         var tupleElementType = tupleType.TupleElements[index];
-                        //state = TransferOperation(state, tupleElement, cancellationToken);
                         state = GetAbstractValue(analysisContext, state, tupleElement, tupleElement.Type, cancellationToken,
                             out var tupleElementValue,
                             out var nestedTransferState);
@@ -263,7 +285,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                 // Multiple inline chained assignments: x = y = 1;
                 case IAssignmentOperation nestedAssignment:
                 {
-                    state = HandleAssignment(analysisContext, state, nestedAssignment, cancellationToken, out var nestedTransferState);
+                    state = TransferOperation(analysisContext, state, nestedAssignment, cancellationToken, out var nestedTransferState);
                     transferState = VariableFlowTransferState.Merge(transferState, nestedTransferState);
                     value = nestedAssignment.Target;
                     goto default; //Proceed with assignment
@@ -283,6 +305,28 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     value = incrementOrDecrement.Target;
                     goto default;
                 }
+                case IAnonymousObjectCreationOperation anonymous: // x = new { Prop = 1 };
+                {
+                    if (anonymous.Type == null)
+                        throw new Exception("Unknown anonymous type");
+                    abstractValue = ProgramStateExtensions.AllocateDefaultValueForType(ref state, anonymous.Type, anonymous);
+                    var currentTransferState = transferState;
+                    // Evaluate property values
+                    foreach (var initializer in anonymous.Initializers)
+                    {
+                        if (initializer is not ISimpleAssignmentOperation assignment ||
+                           assignment.Target is not IPropertyReferenceOperation anonymousProperty)
+                        {
+                            throw new Exception("Unexpected anonymous property assignment");
+                        }
+                        state = GetAbstractValue(analysisContext, state, assignment.Value, anonymousProperty.Type, cancellationToken,
+                            out var anonymousPropertyValue,
+                            out var nestedTransferState);
+                        currentTransferState = VariableFlowTransferState.Merge(currentTransferState, nestedTransferState);
+                        abstractValue = ProgramStateExtensions.WriteNested(ref state, abstractValue, new AccessSymbol(anonymousProperty.Property, anonymousProperty), anonymousPropertyValue);
+                    }
+                    return state;
+                }
                 // Path-To-Path assignment: y = x or y = x.Prop;
                 default:
                 {
@@ -293,17 +337,20 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             }
         }
 
-        private static ProgramState HandleAssignment(
+        private static ProgramState HandleSimpleAssignment(
             VariableFlowAnalysisContext analysisContext,
             ProgramState state,
-            IAssignmentOperation assign,
+            ISimpleAssignmentOperation assign,
             CancellationToken cancellationToken,
             out VariableFlowTransferState transferState)
         {
             transferState = VariableFlowTransferState.Empty;
-            //Ignore array index assignments as we can not track them
-            if (assign.Target.FindChilds<IArrayElementReferenceOperation>().Any())
-                return state;
+
+            // Ignore unsupported assignments
+            if (IsUnsupportedAssignmentTarget(assign))
+            {
+                return TransferOperation(analysisContext, state, assign.Value, cancellationToken, out transferState);
+            }
 
             // Target (Left-hand side, e.g., 'x' or 'x.Prop')
             var targetPath = BuildAccessPath(assign.Target);
@@ -323,32 +370,122 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             CancellationToken cancellationToken,
             out VariableFlowTransferState transferState)
         {
-            if (deconstruct.Target.IgnoreCasts() is not ITupleOperation tupleTarget)
+            if (deconstruct.Syntax is not AssignmentExpressionSyntax assignmentExpression)
+                throw new Exception("Unknown deconstruct assignment");
+            var target = deconstruct.Target.IgnoreCasts();
+            if (target is IDeclarationExpressionOperation declaration)
+                target = declaration.Expression.IgnoreCasts();
+            if (target is not ITupleOperation { Type: INamedTypeSymbol tupleTargetType } tupleTarget)
                 throw new Exception("Unknown deconstruct assignment target");
-            if (deconstruct.Value.IgnoreCasts() is not ITupleOperation { Type: INamedTypeSymbol tupleSourceType } tupleSource)
-                throw new Exception("Unknown tuple assignment values");
-            if (tupleTarget.Elements.Length != tupleSource.Elements.Length)
-                throw new Exception("Tuple length mismatch");
-
-            //Pre-Evaluate all current source tuple values
-            state = GetAbstractValue(analysisContext, state, deconstruct.Value, deconstruct.Target.Type, cancellationToken,
-               out var abstractSourceTupleValue,
-               out transferState);
-            if (abstractSourceTupleValue is not ValueTypeValue sourceTupleValue || sourceTupleValue.Fields.Count != tupleSource.Elements.Length)
-                throw new Exception("Unexpected abstract tuple value");
-
-            var targetPaths = new List<AccessPath>();
-            //Assign each value
-            for (int i = 0; i < tupleTarget.Elements.Length; i++)
+            var deconstructInfo = analysisContext.SemanticModel.GetDeconstructionInfo(assignmentExpression);
+            // Deconstruct via direct tuple access
+            if (deconstructInfo.Method == null)
             {
-                //Write values to the target tuple
-                var targetPath = BuildAccessPath(tupleTarget.Elements[i]);
-                var sourceValue = sourceTupleValue.Fields[new AccessSymbol(tupleSourceType.TupleElements[i], tupleSource.Elements[i])];
-                targetPaths.Add(targetPath);
-                state = state.Write(targetPath, sourceValue);
+                if (deconstruct.Value.IgnoreCasts() is not { Type: INamedTypeSymbol tupleSourceType } tupleSource)
+                    throw new Exception("Unknown tuple assignment values");
+                if (tupleTarget.Elements.Length != tupleSourceType.TupleElements.Length)
+                    throw new Exception("Tuple length mismatch");
+
+                // Pre-Evaluate all current source tuple values
+                state = GetAbstractValue(analysisContext, state, tupleSource, tupleSourceType, cancellationToken,
+                    out var abstractSourceTupleValue,
+                    out transferState);
+                if (abstractSourceTupleValue is not ValueTypeValue sourceTupleValue || sourceTupleValue.Fields.Count != tupleTarget.Elements.Length)
+                    throw new Exception("Unexpected abstract tuple value");
+
+                var targetPaths = new List<AccessPath>();
+                // Assign each value
+                for (int i = 0; i < tupleTarget.Elements.Length; i++)
+                {
+                    // Write values to the target tuple
+                    var targetPath = BuildAccessPath(tupleTarget.Elements[i]);
+                    var sourceValue = sourceTupleValue.Fields[new AccessSymbol(tupleSourceType.TupleElements[i])];
+                    targetPaths.Add(targetPath);
+                    state = state.Write(targetPath, sourceValue);
+                }
+                transferState = transferState.WithPathsWritten(targetPaths);
+                return state;
             }
-            transferState = transferState.WithPathsWritten(targetPaths);
-            return state;
+            // Deconstruct via "Deconstruct"-Method
+            else
+            {
+                var targetPaths = new List<AccessPath>();
+                //Write default each value
+                for (int i = 0; i < tupleTarget.Elements.Length; i++)
+                {
+                    // Write values to the target tuple
+                    var targetPath = BuildAccessPath(tupleTarget.Elements[i]);
+                    targetPaths.Add(targetPath);
+                    state = state.AllocateOrWriteDefault(targetPath, tupleTargetType.TupleElements[i].Type, null);
+                }
+                transferState = VariableFlowTransferState.Empty.WithPathsWritten(targetPaths);
+                return state;
+            }
+        }
+        private static ProgramState HandleCompoundAssignment(
+            VariableFlowAnalysisContext analysisContext,
+            ProgramState state,
+            ICompoundAssignmentOperation compound,
+            CancellationToken cancellationToken,
+            out VariableFlowTransferState transferState)
+        {
+            // Ignore unsupported assignments
+            if (IsUnsupportedAssignmentTarget(compound))
+            {
+                return TransferOperation(analysisContext, state, compound.Value, cancellationToken, out transferState);
+            }
+
+            // Target (Left-hand side, e.g., 'x' or 'x.Prop')
+            var targetPath = BuildAccessPath(compound.Target);
+
+            // Can not deduce value since, compound assignments are also overloadable since C# 14 -> invalidate
+            state = TransferOperation(analysisContext, state, compound.Value, cancellationToken, out transferState);
+            transferState = transferState.WithPathWritten(targetPath);
+            return state.InvalidateNested(targetPath, keepUntilFirstRevType: false);
+        }
+        private static ProgramState HandleCoalesceAssignment(
+            VariableFlowAnalysisContext analysisContext,
+            ProgramState state,
+            IAssignmentOperation coalesce,
+            CancellationToken cancellationToken,
+            out VariableFlowTransferState transferState)
+        {
+            transferState = VariableFlowTransferState.Empty;
+
+            if (coalesce.Target is not IFlowCaptureReferenceOperation flowCaptureRef)
+                throw new Exception("Unsupported coalesce assignment");
+
+            // Target (Left-hand side, unwrap flow captures until we get the actual local value)
+            IOperation? current = flowCaptureRef;
+            AccessPath targetPath;
+            IAbstractValue targetValue;
+            do
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var flowCapturePath = BuildAccessPath(current);
+                var flowCaptureValue = ProgramStateExtensions.EvaluatePath(ref state, flowCapturePath);
+                var flowCaptureValueOperation = ProgramStateExtensions.GetPossibleValues(state, flowCaptureValue)
+                    .ExactlyOneOrDefault();
+                if (flowCaptureValueOperation == null)
+                    throw new Exception("Failed to resolve assignment target");
+                if (OperationEqualityComparer.Default.Equals(current, flowCaptureValueOperation))
+                    throw new Exception("Failed to unwrap");
+                targetPath = BuildAccessPath(flowCaptureValueOperation);
+                targetValue = ProgramStateExtensions.EvaluatePath(ref state, targetPath);
+                current = ProgramStateExtensions.GetPossibleValues(state, targetValue)
+                    .ExactlyOneOrDefault();
+            }
+            while (current is IFlowCaptureReferenceOperation);
+
+            // Get right side value
+            state = GetAbstractValue(analysisContext, state, coalesce.Value, coalesce.Value.Type, cancellationToken,
+                out var sourceValue,
+                out var nestedTransferState);
+            transferState = VariableFlowTransferState.Merge(transferState, nestedTransferState);
+            transferState = transferState.WithPathWritten(targetPath);
+
+            // Merge current with right side value and write to target
+            return state.Write(targetPath, sourceValue.Merge(targetValue));
         }
         private static ProgramState HandleInvocation(
             VariableFlowAnalysisContext analysisContext,
@@ -456,7 +593,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                         if (accessPath == null)
                             continue;
                         var abstractValue = ProgramStateExtensions.EvaluatePath(ref nestedState, accessPath.Value);
-                        var value = ProgramStateExtensions.GetPossibleLastValues(abstractValue)
+                        var value = ProgramStateExtensions.GetPossibleValues(state, abstractValue)
                             .ExactlyOneOrDefault();
                         if (value == null)
                             continue;
@@ -518,6 +655,75 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             transferState = transferState.WithPathWritten(targetPath);
             return state.Write(targetPath, value);
         }
+        private static ProgramState HandleBinary(
+            VariableFlowAnalysisContext analysisContext,
+            ProgramState state,
+            IBinaryOperation binary,
+            CancellationToken cancellationToken,
+            out VariableFlowTransferState transferState)
+        {
+            // Left-side is evaluated first!
+            var leftSideState = TransferOperation(analysisContext, state, binary.LeftOperand, cancellationToken,
+                out var leftSideTransferState);
+            var rightState = TransferOperation(analysisContext, leftSideState, binary.RightOperand, cancellationToken,
+                out var rightSideTransferState);
+
+            transferState = VariableFlowTransferState.Merge(leftSideTransferState, rightSideTransferState);
+            return rightState;
+        }
+        private static ProgramState HandleIsPatternDeclaration(
+            VariableFlowAnalysisContext analysisContext,
+            ProgramState state,
+            IIsPatternOperation isPattern,
+            IDeclarationPatternOperation declaration,
+            CancellationToken cancellationToken,
+            out VariableFlowTransferState transferState)
+        {
+            // Copy/Alias declaration as the is-pattern value
+            var sourcePath = BuildAccessPath(isPattern.Value);
+            var targetPath = BuildAccessPath(declaration);
+
+            transferState = VariableFlowTransferState.Empty.WithPathWritten(targetPath);
+
+            var sourceVal = ProgramStateExtensions.EvaluatePath(ref state, sourcePath);
+            // Check types
+            // In case of type checking otherwise value merges of ref- and value-type might throw
+            switch (sourceVal)
+            {
+                case ValueTypeValue valVal:
+                {
+                    if (ProgramStateExtensions.IsValueType(declaration.NarrowedType))
+                    {
+                        var copiedVal = sourceVal.Copy();
+                        return state.Write(targetPath, copiedVal);
+                    }
+                    else
+                    {
+                        return state.AllocateOrWriteDefault(targetPath, declaration.NarrowedType, declaration);
+                    }
+                }
+                case ReferenceTypeValue refVal:
+                {
+                    if (!ProgramStateExtensions.IsValueType(declaration.NarrowedType))
+                    {
+                        var copiedVal = sourceVal.Copy();
+                        return state.Write(targetPath, copiedVal);
+                    }
+                    else
+                    {
+                        return state.AllocateOrWriteDefault(targetPath, declaration.NarrowedType, declaration);
+                    }
+                }
+                default:
+                {
+                    return state.AllocateOrWriteDefault(targetPath, declaration.NarrowedType, declaration);
+                }
+            }
+        }
+
+
+
+
 
         /// <summary>
         /// Converts a Roslyn IOperation (like x.Prop1.Prop2) into your AccessPath abstraction.
@@ -551,7 +757,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     {
                         members.Insert(0, new AccessSymbol(invocation.TargetMethod, current));
                         //Static method
-                        if (invocation.TargetMethod.IsStatic)
+                        if (invocation.Instance == null)
                             return AccessPath.FromRoot(AccessPathRoot.Static(invocation.TargetMethod.ContainingType)).AppendRange(members);
                         current = invocation.Instance;
                         break;
@@ -575,7 +781,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     {
                         return AccessPath.FromRoot(localRef.Local).AppendRange(members);
                     }
-                    case IInstanceReferenceOperation instanceRef:
+                    case IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } instanceRef:
                     {
                         return AccessPath.FromRoot(AccessPathRoot.This).AppendRange(members);
                     }
@@ -587,6 +793,10 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     {
                         current = decl.Expression;
                         break;
+                    }
+                    case IDeclarationPatternOperation { DeclaredSymbol: not null } decl:
+                    {
+                        return AccessPath.FromRoot(decl.DeclaredSymbol, decl).AppendRange(members);
                     }
                     // Caller argument passed to the current method -> unwrap to local parameter
                     case IArgumentOperation { Parameter: not null } argument:
@@ -601,6 +811,16 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             }
         }
 
+        private static bool IsUnsupportedAssignmentTarget(IAssignmentOperation assign)
+        {
+            // Ignore array index assignments as we can not track them
+            if (assign.Target.FindChilds<IArrayElementReferenceOperation>().Any() ||
+                assign.Target.FindChilds<IImplicitIndexerReferenceOperation>().Any())
+            {
+                return true;
+            }
+            return false;
+        }
 
         private static ProgramState InjectKnownArguments(ProgramState state, IReadOnlyDictionary<IParameterSymbol, ParameterValue> knownArguments)
         {

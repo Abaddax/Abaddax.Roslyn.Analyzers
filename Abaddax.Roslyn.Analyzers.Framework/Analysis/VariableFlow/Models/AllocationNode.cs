@@ -1,5 +1,5 @@
-using Abaddax.Roslyn.Analyzers.Framework.Helper;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 
 namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
 {
@@ -11,11 +11,16 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
                 return true;
             if (x is null || y is null)
                 return false;
-            if (x.Id != y.Id)
-                return false;
             if (!SymbolEqualityComparer.Default.Equals(x.Type, y.Type))
                 return false;
-            return OperationEqualityComparer.Default.Equals(x.AllocationOperation, y.AllocationOperation);
+            if (!x.Location.Equals(y.Location))
+                return false;
+            return (x.CaptureId, y.CaptureId) switch
+            {
+                (null, null) => true,
+                (not null, not null) => x.CaptureId.Value.Equals(y.CaptureId.Value),
+                _ => false
+            };
         }
         public int GetHashCode(AllocationNode? obj)
         {
@@ -23,9 +28,9 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
                 return 0;
             //Generate hash using ValueTuple
             return (
-                    obj.Id.GetHashCode(),
                     SymbolEqualityComparer.Default.GetHashCode(obj.Type),
-                    OperationEqualityComparer.Default.GetHashCode(obj.AllocationOperation)
+                    obj.Location.GetHashCode(),
+                    obj.CaptureId?.GetHashCode() ?? 0
                 ).GetHashCode();
         }
     }
@@ -37,15 +42,15 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
     {
         public static readonly IEqualityComparer<AllocationNode> EqualityComparer = new AllocationNodeEqualityComparer();
 
-        public int Id { get; }
         public ITypeSymbol Type { get; }
-        public IOperation? AllocationOperation { get; }
-        public AllocationNode(int id, ITypeSymbol type, IOperation? allocationOperation)
+        public Location Location { get; }
+        public CaptureId? CaptureId { get; }
+        public AllocationNode(ITypeSymbol type, Location location, CaptureId? captureId)
         {
-            Id = id;
             Type = type ?? throw new ArgumentNullException(nameof(type));
-            AllocationOperation = allocationOperation;
+            Location = location ?? throw new ArgumentNullException(nameof(location));
+            CaptureId = captureId;
         }
-        public override string ToString() => $"Alloc_{Id}[{Type.ToDisplayString()}] ({AllocationOperation})";
+        public override string ToString() => $"Alloc_{Location}[{Type.ToDisplayString()}]";
     }
 }

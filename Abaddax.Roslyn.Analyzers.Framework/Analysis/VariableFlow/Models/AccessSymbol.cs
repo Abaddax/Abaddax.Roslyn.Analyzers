@@ -1,3 +1,4 @@
+using Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Helper;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using System.Diagnostics.CodeAnalysis;
@@ -50,7 +51,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
             Symbol = symbol ?? throw new ArgumentNullException(nameof(symbol));
             // Edge case for tuples: Always unwrap to the actual tuple field (Item1, Item2, ...)
             if (Symbol is IFieldSymbol field)
-                Symbol = field.CorrespondingTupleField ?? Symbol;
+                Symbol = TupleFieldHelper.StripTupleNaming(field);
             AccessOperation = accessOperation;
         }
         public AccessSymbol(CaptureId captureId, IOperation? accessOperation = null)

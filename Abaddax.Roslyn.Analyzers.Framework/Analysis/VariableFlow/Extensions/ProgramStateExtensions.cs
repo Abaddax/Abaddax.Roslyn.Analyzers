@@ -46,42 +46,57 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
         public static ProgramState Write(this ProgramState state, AccessPath path, IAbstractValue value)
         {
             if (path.Members.IsEmpty)
+            {
                 //Root-level assignment
                 return state.WithEnvironment(path.Root, value);
+            }
 
             var parentPathMembers = path.Members.RemoveAt(path.Members.Length - 1);
             var targetMember = path.Members.Last();
 
             var parentPath = AccessPath.FromRoot(path.Root).AppendRange(parentPathMembers);
             var parentVal = EvaluatePath(ref state, parentPath);
-            return parentVal switch
+
+            var updatedParentVal = WriteNested(ref state, parentVal, targetMember, value);
+
+            //Recursively write the update back up to its parent path until we reach the root
+            return state.Write(parentPath, updatedParentVal);
+        }
+
+        /// <summary>
+        /// Writes a <paramref name="memberValue"/> to the given <paramref name="parentValue"/> at <paramref name="targetMember"/>
+        /// </summary>
+        /// <remarks>
+        /// Automatically routing between stack/heap variables and nested fields
+        /// </remarks>
+        public static IAbstractValue WriteNested(ref ProgramState state, IAbstractValue parentValue, AccessSymbol targetMember, IAbstractValue memberValue)
+        {
+            return parentValue switch
             {
-                ReferenceTypeValue refVal => WriteToHeap(state, refVal, targetMember, value),
-                ValueTypeValue valVal => WriteToStack(state, parentPath, valVal, targetMember, value),
-                _ => state
+                ReferenceTypeValue refVal => WriteToHeap(ref state, refVal, targetMember, memberValue),
+                ValueTypeValue valVal => WriteToStack(valVal, targetMember, memberValue),
+                _ => parentValue
             };
 
-            static ProgramState WriteToHeap(ProgramState state, ReferenceTypeValue refVal, AccessSymbol targetMember, IAbstractValue valueToAssign)
+            static IAbstractValue WriteToHeap(ref ProgramState state, ReferenceTypeValue refVal, AccessSymbol targetMember, IAbstractValue valueToAssign)
             {
                 // Reference Type -> Update Heap across all target allocation sites
-                var currentHeap = state.HeapStore.ToBuilder();
-                foreach (var site in refVal.Targets.Nodes)
+                foreach (var site in refVal.Nodes)
                 {
-                    if (currentHeap.TryGetValue(site, out var heapNode))
+                    if (state.HeapStore.TryGetValue(site, out var heapNode))
                     {
                         var updatedHeapNode = heapNode.SetField(targetMember, valueToAssign);
-                        currentHeap[site] = updatedHeapNode;
+                        state = state.WithHeap(site, updatedHeapNode);
                     }
                 }
-                return new ProgramState(state.Environment, currentHeap.ToImmutable());
+                // Reference itself did not change, only the references heap allocations
+                return refVal;
             }
-            static ProgramState WriteToStack(ProgramState state, AccessPath parentPath, ValueTypeValue valVal, AccessSymbol targetMember, IAbstractValue valueToAssign)
+            static IAbstractValue WriteToStack(ValueTypeValue valVal, AccessSymbol targetMember, IAbstractValue valueToAssign)
             {
                 var updatedFields = valVal.Fields.SetItem(targetMember, valueToAssign);
                 var updatedVal = new ValueTypeValue(updatedFields);
-
-                //Recursively write the update back up to its parent path
-                return state.Write(parentPath, updatedVal);
+                return updatedVal;
             }
         }
 
@@ -100,8 +115,12 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
                 {
                     case ValueTypeValue valVal:
                     {
-                        if (valVal.Fields.IsEmpty && keepUntilFirstRevType)
-                            return valVal;
+                        if (valVal.Fields.IsEmpty)
+                        {
+                            if (keepUntilFirstRevType)
+                                return valVal; // Nothing to invalidate
+                            return ValueTypeValue.Invalid;
+                        }
                         var updatedFields = valVal.Fields;
                         foreach (var field in valVal.Fields)
                         {
@@ -113,10 +132,12 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
                     }
                     case ReferenceTypeValue refVal:
                     {
-                        foreach (var allocationNode in refVal.Targets.Nodes)
+                        foreach (var allocationNode in refVal.Nodes)
                         {
                             if (!state.HeapStore.TryGetValue(allocationNode, out var heapNode))
                                 continue;
+                            if (!keepUntilFirstRevType)
+                                heapNode = HeapNode.Create(PossibleValue.Invalid).WithFields(heapNode.Fields);
                             var updatedFields = heapNode.Fields;
                             foreach (var field in heapNode.Fields)
                             {
@@ -134,6 +155,50 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
             }
         }
 
+        /// <summary>
+        /// Removed the give <paramref name="path"/> from the state
+        /// </summary>
+        public static ProgramState Delete(this ProgramState state, AccessPath path)
+        {
+            if (path.Members.IsEmpty)
+                return new ProgramState(state.Environment.Remove(path.Root), state.HeapStore);
+
+            var accessSymbol = path.Members.Last();
+            var parentPath = AccessPath.FromRoot(path.Root).AppendRange(path.Members.Take(path.Members.Length - 1));
+            var parent = EvaluatePath(ref state, parentPath);
+            switch (parent)
+            {
+                case ValueTypeValue valVal:
+                {
+                    if (!valVal.Fields.ContainsKey(accessSymbol))
+                        return state;
+                    var updatedFields = valVal.Fields.Remove(accessSymbol);
+                    var updatedVal = new ValueTypeValue(updatedFields);
+                    return state.Write(parentPath, updatedVal);
+                }
+                case ReferenceTypeValue refVal:
+                {
+                    foreach (var allocationNode in refVal.Nodes)
+                    {
+                        if (!state.HeapStore.TryGetValue(allocationNode, out var heapNode))
+                            continue;
+                        if (!heapNode.Fields.ContainsKey(accessSymbol))
+                            continue;
+                        var updatedFields = heapNode.Fields.Remove(accessSymbol);
+                        heapNode = heapNode.WithFields(updatedFields);
+                        state = state.WithHeap(allocationNode, heapNode);
+                    }
+                    return state;
+                }
+                default:
+                    return state;
+            }
+        }
+
+
+        /// <summary>
+        /// Allocates or writes the default value for <paramref name="objectType"/> to the <paramref name="path"/>
+        /// </summary>
         public static ProgramState AllocateOrWriteDefault(this ProgramState state, AccessPath path, ITypeSymbol objectType, IOperation? allocationOperation)
         {
             if (path.Members.IsEmpty && path.Root.Access?.Symbol is ILocalSymbol localSym)
@@ -141,17 +206,15 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
             var value = AllocateDefaultValueForType(ref state, objectType, allocationOperation);
             return state.Write(path, value);
         }
-
+        /// <summary>
+        /// Allocates value and returns the default value for <paramref name="objectType"/>
+        /// </summary>
         public static IAbstractValue AllocateDefaultValueForType(ref ProgramState state, ITypeSymbol objectType, IOperation? allocationOperation)
         {
-            if (objectType.IsValueType &&
-                //Span is basically a wrapper around a point and therefore we need to copy by ref instead of by val
-                !objectType.HasName("Span", "System"))
+            if (IsValueType(objectType))
             {
                 // Nested struct write -> x.Prop = new MyStruct();
-                return allocationOperation == null
-                     ? ValueTypeValue.Empty
-                     : new ValueTypeValue(allocationOperation);
+                return new ValueTypeValue(PossibleValue.FromOperationOrInvalid(allocationOperation));
             }
             else
             {
@@ -164,10 +227,26 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
         private static ProgramState AllocateReferenceType(this ProgramState state, ITypeSymbol objectType, IOperation? allocationOperation,
             out ReferenceTypeValue refVal)
         {
-            var site = new AllocationNode(state.HeapStore.Count + 1, objectType, allocationOperation);
-            var heapNode = HeapNode.Create(site);
-            refVal = new ReferenceTypeValue(PointsToSet.Empty.Add(site));
+            var site = new AllocationNode(objectType,
+                allocationOperation?.Syntax.GetLocation() ?? Location.None,
+                allocationOperation switch
+                {
+                    IFlowCaptureOperation flowCapture => flowCapture.Id,
+                    IFlowCaptureReferenceOperation flowCaptureRef => flowCaptureRef.Id,
+                    _ => null
+                });
+            var heapNode = HeapNode.Create(PossibleValue.FromOperationOrInvalid(allocationOperation));
+            refVal = new ReferenceTypeValue([site]);
             return state.WithHeap(site, heapNode);
+        }
+        public static bool IsValueType(ITypeSymbol type)
+        {
+            if (type.IsValueType)
+                return true;
+            //Span is basically a wrapper around a point and therefore we need to copy by ref instead of by val
+            if (type.HasName("Span", "System"))
+                return true;
+            return false;
         }
 
         /// <summary>
@@ -193,6 +272,18 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
                     state = state.Allocate(path.Root, type, path.Root.Access.Value.AccessOperation);
                     currentVal = state.Environment[path.Root];
                 }
+                else if (path.Root.Access?.Symbol is IParameterSymbol parameter)
+                {
+                    // Allocate missing parameter root
+                    state = state.Allocate(path.Root, parameter.Type, null);
+                    currentVal = state.Environment[path.Root];
+                }
+                else if (path.Root.Access?.Symbol is ILocalSymbol local)
+                {
+                    // Allocate missing local root
+                    state = state.Allocate(path.Root, local.Type, null);
+                    currentVal = state.Environment[path.Root];
+                }
                 else
                 {
                     return ReferenceTypeValue.Empty;
@@ -216,7 +307,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
             static IAbstractValue ResolveOrAddHeapMember(ref ProgramState state, ReferenceTypeValue refVal, AccessPath currentPath, AccessSymbol member)
             {
                 IAbstractValue accumulated = ReferenceTypeValue.Empty;
-                foreach (var site in refVal.Targets.Nodes)
+                foreach (var site in refVal.Nodes)
                 {
                     if (state.HeapStore.TryGetValue(site, out var heapNode) &&
                         heapNode.TryGetField(member) is IAbstractValue fieldVal)
@@ -226,7 +317,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
                         {
                             if (member.AccessOperation == null)
                                 goto ALLOCATE_NEW;
-                            var knowAllocation = GetPossibleLastValues(fieldVal).ExactlyOneOrDefault();
+                            var knowAllocation = GetPossibleValues(state, fieldVal).ExactlyOneOrDefault();
                             if (!OperationEqualityComparer.Default.Equals(knowAllocation, member.AccessOperation))
                                 goto ALLOCATE_NEW;
                             //We already allocated the exact same invocation operation
@@ -270,7 +361,6 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
             }
         }
 
-
         /// <summary>
         /// Finds the corresponding <see cref="ProgramState"/> for the given <paramref name="operation"/>
         /// </summary>
@@ -304,7 +394,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
             var value = EvaluatePath(ref state, accessPath.Value);
             if (value == null)
                 yield break;
-            foreach (var possibleValue in GetPossibleLastValues(value))
+            foreach (var possibleValue in GetPossibleValues(state, value))
             {
                 // Do not return itself
                 if (!OperationEqualityComparer.Default.Equals(possibleValue, operation))
@@ -325,7 +415,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
                 var value = EvaluatePath(ref state, accessPath.Value);
                 if (value == null)
                     continue;
-                foreach (var possibleValue in GetPossibleLastValues(value))
+                foreach (var possibleValue in GetPossibleValues(state, value))
                 {
                     // Do not return itself
                     if (!OperationEqualityComparer.Default.Equals(possibleValue, variableReference))
@@ -336,23 +426,26 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Extensions
         /// <summary>
         /// Returns the stored possible values of the given <paramref name="value"/>
         /// </summary>
-        public static IEnumerable<IOperation?> GetPossibleLastValues(IAbstractValue value)
+        public static IEnumerable<IOperation?> GetPossibleValues(ProgramState state, IAbstractValue value)
         {
             switch (value)
             {
                 case ValueTypeValue valVal:
                 {
-                    foreach (var possibleValue in valVal.PossibleValues.Distinct(OperationEqualityComparer.Default))
+                    foreach (var possibleValue in valVal.PossibleValues)
                     {
-                        yield return possibleValue;
+                        yield return possibleValue.Operation;
                     }
                     yield break;
                 }
                 case ReferenceTypeValue refVal:
                 {
-                    foreach (var allocationOperation in refVal.Targets.Nodes.Select(x => x.AllocationOperation).Distinct(OperationEqualityComparer.Default))
+                    foreach (var node in refVal.Nodes)
                     {
-                        yield return allocationOperation;
+                        if (!state.HeapStore.TryGetValue(node, out var heapNode))
+                            yield return null;
+                        else
+                            yield return heapNode.PossibleValue.Operation;
                     }
                     yield break;
                 }

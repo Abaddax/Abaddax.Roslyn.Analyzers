@@ -1,4 +1,3 @@
-using Abaddax.Roslyn.Analyzers.Framework.Helper;
 using Microsoft.CodeAnalysis;
 using System.Collections.Immutable;
 using System.Text;
@@ -14,19 +13,20 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
     internal sealed class ValueTypeValue : IAbstractValue
     {
         public static readonly ValueTypeValue Empty = new(ImmutableDictionary<AccessSymbol, IAbstractValue>.Empty.WithComparers(AccessSymbol.EqualityComparer));
+        public static readonly ValueTypeValue Invalid = new([PossibleValue.Invalid], ImmutableDictionary<AccessSymbol, IAbstractValue>.Empty.WithComparers(AccessSymbol.EqualityComparer));
 
-        public ImmutableHashSet<IOperation> PossibleValues { get; }
+        public ImmutableHashSet<PossibleValue> PossibleValues { get; }
         public ImmutableDictionary<AccessSymbol, IAbstractValue> Fields { get; }
 
-        private ValueTypeValue(ImmutableHashSet<IOperation> possibleValues, ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
+        private ValueTypeValue(ImmutableHashSet<PossibleValue> possibleValues, ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
         {
-            PossibleValues = possibleValues?.WithComparer(OperationEqualityComparer.Default) ?? throw new ArgumentNullException(nameof(possibleValues));
+            PossibleValues = possibleValues?.WithComparer(PossibleValue.EqualityComparer) ?? throw new ArgumentNullException(nameof(possibleValues));
             Fields = fields?.WithComparers(AccessSymbol.EqualityComparer) ?? throw new ArgumentNullException(nameof(fields));
         }
-        public ValueTypeValue(IOperation value)
-            : this(ImmutableHashSet.Create(value).WithComparer(OperationEqualityComparer.Default), ImmutableDictionary<AccessSymbol, IAbstractValue>.Empty.WithComparers(AccessSymbol.EqualityComparer)) { }
+        public ValueTypeValue(PossibleValue value)
+            : this(ImmutableHashSet.Create(PossibleValue.EqualityComparer, value), ImmutableDictionary<AccessSymbol, IAbstractValue>.Empty.WithComparers(AccessSymbol.EqualityComparer)) { }
         public ValueTypeValue(ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
-            : this(ImmutableHashSet<IOperation>.Empty.WithComparer(OperationEqualityComparer.Default), fields) { }
+            : this(ImmutableHashSet<PossibleValue>.Empty.WithComparer(PossibleValue.EqualityComparer), fields) { }
 
         /// <summary>
         /// Recursively clone all fields so mutations to 'y' don't affect 'x'
@@ -104,7 +104,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
             sb.Append("}");
 
             sb.Append(" (");
-            sb.Append(string.Join(", ", PossibleValues.Select(x => x.Syntax.ToFullString())));
+            sb.Append(string.Join(", ", PossibleValues));
             sb.Append(")");
             return sb.ToString();
         }

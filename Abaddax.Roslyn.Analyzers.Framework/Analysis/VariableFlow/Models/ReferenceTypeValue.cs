@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 
 namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
@@ -10,12 +11,16 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
     /// </remarks>
     internal sealed class ReferenceTypeValue : IAbstractValue
     {
-        public static readonly ReferenceTypeValue Empty = new(PointsToSet.Empty);
+        public static readonly ReferenceTypeValue Empty = new(ImmutableHashSet<AllocationNode>.Empty.WithComparer(AllocationNode.EqualityComparer));
 
-        public PointsToSet Targets { get; }
-        public ReferenceTypeValue(PointsToSet targets)
+        /// <summary>
+        /// Possible allocations assigned to this reference type
+        /// </summary>
+        public ImmutableHashSet<AllocationNode> Nodes { get; }
+
+        public ReferenceTypeValue(ImmutableHashSet<AllocationNode> nodes)
         {
-            Targets = targets;
+            Nodes = nodes?.WithComparer(AllocationNode.EqualityComparer) ?? throw new ArgumentNullException(nameof(nodes));
         }
 
         /// <summary>
@@ -34,20 +39,20 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
                     return this;
                 throw new Exception($"Unable to merge {other.GetType()} and {GetType()}");
             }
-            return new ReferenceTypeValue(Targets.Union(otherRef.Targets));
+            return new ReferenceTypeValue(Nodes.Union(otherRef.Nodes));
         }
         public bool IsEquivalentTo(IAbstractValue other)
         {
             if (other is not ReferenceTypeValue otherRef)
                 return false;
-            return Targets.Nodes.SetEquals(otherRef.Targets.Nodes);
+            return Nodes.SetEquals(otherRef.Nodes);
         }
 
         public override string ToString()
         {
             var sb = new StringBuilder();
             sb.Append("ReferenceType: ");
-            sb.Append(Targets.ToString());
+            sb.Append($"{{{string.Join(", ", Nodes)}}}");
             return sb.ToString();
         }
     }

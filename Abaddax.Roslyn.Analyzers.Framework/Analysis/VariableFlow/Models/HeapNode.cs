@@ -7,25 +7,25 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
     /// </summary>
     internal sealed class HeapNode
     {
-        public AllocationNode Allocation { get; }
+        public PossibleValue PossibleValue { get; }
         public ImmutableDictionary<AccessSymbol, IAbstractValue> Fields { get; }
 
-        public HeapNode(AllocationNode allocation, ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
+        private HeapNode(PossibleValue possibleValue, ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
         {
-            Allocation = allocation ?? throw new ArgumentNullException(nameof(allocation));
+            PossibleValue = possibleValue;
             Fields = fields?.WithComparers(AccessSymbol.EqualityComparer) ?? throw new ArgumentNullException(nameof(fields));
         }
 
-        public static HeapNode Create(AllocationNode allocation)
+        public static HeapNode Create(PossibleValue possibleValue)
         {
             return new HeapNode(
-                allocation,
+                possibleValue,
                 ImmutableDictionary<AccessSymbol, IAbstractValue>.Empty.WithComparers(AccessSymbol.EqualityComparer));
         }
         public HeapNode WithFields(ImmutableDictionary<AccessSymbol, IAbstractValue> fields)
         {
             return new HeapNode(
-                Allocation,
+                PossibleValue,
                 fields.WithComparers(AccessSymbol.EqualityComparer));
         }
 
@@ -37,7 +37,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
         }
         public HeapNode SetField(AccessSymbol field, IAbstractValue targetSet)
         {
-            return new HeapNode(Allocation, Fields.SetItem(field, targetSet));
+            return new HeapNode(PossibleValue, Fields.SetItem(field, targetSet));
         }
     }
 

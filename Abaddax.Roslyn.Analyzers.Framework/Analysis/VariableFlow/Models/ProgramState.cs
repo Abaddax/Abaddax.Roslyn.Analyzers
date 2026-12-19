@@ -67,7 +67,16 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
                             mergedFields.Add(field2);
                         }
                     }
-                    mergedHeap[heapNode2.Key] = heapNode2.Value.WithFields(mergedFields.ToImmutable());
+                    // Invalid takes priority
+                    var possibleValue = PossibleValue.Invalid;
+                    if (!heapNode1.PossibleValue.IsInvalid && !heapNode2.Value.PossibleValue.IsInvalid)
+                    {
+                        if (PossibleValue.EqualityComparer.Equals(heapNode1.PossibleValue, heapNode2.Value.PossibleValue))
+                            possibleValue = heapNode1.PossibleValue;
+                        else
+                            throw new Exception($"Can not merge {heapNode1.PossibleValue} and {heapNode2.Value.PossibleValue} into one value.");
+                    }
+                    mergedHeap[heapNode2.Key] = HeapNode.Create(possibleValue).WithFields(mergedFields.ToImmutable());
                 }
                 else
                 {
@@ -99,7 +108,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
             {
                 if (!other.HeapStore.TryGetValue(heapNode.Key, out var otherHeapNode))
                     return false;
-                if (!AllocationNode.EqualityComparer.Equals(heapNode.Value.Allocation, otherHeapNode.Allocation))
+                if (!PossibleValue.EqualityComparer.Equals(heapNode.Value.PossibleValue, otherHeapNode.PossibleValue))
                     return false;
                 if (heapNode.Value.Fields.Count != otherHeapNode.Fields.Count)
                     return false;
