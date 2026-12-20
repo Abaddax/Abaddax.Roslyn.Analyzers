@@ -21,6 +21,9 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
     {
         public static readonly IEqualityComparer<PossibleValue> EqualityComparer = new PossibleValueEqualityComparer();
 
+        /// <summary>
+        /// Invalid possible value, meaning we know there is a value, but the value is not conclusive
+        /// </summary>
         public static readonly PossibleValue Invalid = new PossibleValue(null, true);
 
         public bool IsInvalid => Operation == null;

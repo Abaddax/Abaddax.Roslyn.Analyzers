@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Abaddax.Roslyn.Analyzers.Framework.Helper
 {
@@ -65,6 +66,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Helper
 
         #region Helpers
         [Flags]
+        [SuppressMessage("Design", "MA0062:Non-flags enums should not be marked with \"FlagsAttribute\"",
+            Justification = "False positive due to 'ParentSyntaxEquality'")]
         private enum CompareMode
         {
             ReferenceEquality = 0b0000,

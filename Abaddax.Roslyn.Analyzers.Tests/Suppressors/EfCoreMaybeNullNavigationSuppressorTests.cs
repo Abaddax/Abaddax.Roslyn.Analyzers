@@ -122,6 +122,37 @@ namespace Abaddax.Roslyn.Analyzers.Tests.Suppressors
                 );
         }
         [Test]
+        public async Task ShouldSuppressIfIncludedTaskResult()
+        {
+            var source =
+                """
+                #nullable enable
+
+                namespace TestNamespace
+                {
+                    public class Test
+                    {
+                        public void FuncAsync(CancellationToken cancellationToken)
+                        {
+                            var db = new TestContext();
+
+                            var p = db.Persons
+                                .Include(x => x.Mother)
+                                .FirstAsync(cancellationToken)
+                                .Result;
+
+                            var m = {|#0:p.Mother|}.ToString();
+                        }
+                    }
+                }
+                """;
+            await VerifySuppressorAsync(source,
+                DiagnosticResult.CompilerWarning("CS8602")
+                    .WithLocation(0)
+                    .WithIsSuppressed(true)
+                );
+        }
+        [Test]
         public async Task ShouldSuppressIfIncludedChain()
         {
             var source =

@@ -54,7 +54,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow.Helper
         {
             var forwardedParameterNames = forwardedParameterAttribute.ParseConstructorArguments(AttributeHelper.ParseForwardedParameterAttribute);
             var forwardedParameterName = forwardedParameterNames.ElementAtOrDefault(lambdaParameterIndex);
-            if (string.IsNullOrEmpty(forwardedParameterName))
+            if (forwardedParameterName.IsNullOrEmpty())
                 return null;
             var forwardedArgument = linqMethodInvocation.Arguments.FirstOrDefault(x => x.Parameter?.Name == forwardedParameterName);
             if (forwardedArgument == null)
@@ -584,7 +584,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow.Helper
             var generics = match.Groups["generics"].Value;
 
             // Namespace includes trailing '.' -> remove
-            if (!string.IsNullOrEmpty(@namespace))
+            if (!@namespace.IsNullOrEmpty())
                 @namespace = @namespace.Substring(0, @namespace.Length - 1);
 
             // Check name and namespace
@@ -614,7 +614,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow.Helper
         /// </summary>
         private static IEnumerable<string> SplitTopLevel(string text)
         {
-            if (string.IsNullOrWhiteSpace(text))
+            if (text.IsNullOrWhiteSpace())
                 yield break;
 
             int depth = 0;

@@ -31,6 +31,8 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
 
         public override void ReportSuppressions(SuppressionAnalysisContext context)
         {
+            if (!context.Compilation.IsEfCoreAvailable())
+                return;
             foreach (var diagnostic in context.ReportedDiagnostics)
             {
                 if (!SupportedSuppressions.Any(x => x.SuppressedDiagnosticId == diagnostic.Id))

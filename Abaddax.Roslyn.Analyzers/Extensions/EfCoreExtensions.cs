@@ -5,6 +5,11 @@ namespace Abaddax.Roslyn.Analyzers.Extensions
 {
     internal static class EfCoreExtensions
     {
+        public static bool IsEfCoreAvailable(this Compilation compilation)
+        {
+            var dbContextType = compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.DbContext");
+            return dbContextType is not null;
+        }
         public static bool IsDbContext(this ITypeSymbol? type)
         {
             var current = type;

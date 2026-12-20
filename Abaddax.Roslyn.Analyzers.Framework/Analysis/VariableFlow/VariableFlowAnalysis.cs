@@ -59,7 +59,6 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     emptyState = InjectKnownArguments(emptyState, knownArguments);
 
                 return RunAnalysisInternal(
-                    methodSymbol,
                     new VariableFlowAnalysisContext()
                     {
                         CFG = cfg,
@@ -86,7 +85,6 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
         /// Internal resolver for <see cref="RunAnalysis(IMethodSymbol, ControlFlowGraph, SemanticModel, IReadOnlyDictionary{IParameterSymbol, ParameterValue}?, CancellationToken)"/>
         /// </summary>
         private static VariableFlowState? RunAnalysisInternal(
-            IMethodSymbol methodSymbol,
             VariableFlowAnalysisContext analysisContext,
             CancellationToken cancellationToken)
         {
@@ -553,7 +551,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                     return state;
                 try
                 {
-                    var flowAnalysis = RunAnalysisInternal(invocation.TargetMethod, new VariableFlowAnalysisContext()
+                    var flowAnalysis = RunAnalysisInternal(new VariableFlowAnalysisContext()
                     {
                         CFG = localCfg,
                         SemanticModel = analysisContext.SemanticModel,
@@ -690,7 +688,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             // In case of type checking otherwise value merges of ref- and value-type might throw
             switch (sourceVal)
             {
-                case ValueTypeValue valVal:
+                case ValueTypeValue:
                 {
                     if (ProgramStateExtensions.IsValueType(declaration.NarrowedType))
                     {
@@ -702,7 +700,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                         return state.AllocateOrWriteDefault(targetPath, declaration.NarrowedType, declaration);
                     }
                 }
-                case ReferenceTypeValue refVal:
+                case ReferenceTypeValue:
                 {
                     if (!ProgramStateExtensions.IsValueType(declaration.NarrowedType))
                     {

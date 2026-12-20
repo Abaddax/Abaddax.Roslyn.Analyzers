@@ -32,14 +32,14 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Extensions
         public static IEnumerable<string> WhereNotNullOrEmpty(this IEnumerable<string?> source)
         {
             return source
-                .Where(x => !string.IsNullOrEmpty(x))
+                .Where(x => !x.IsNullOrEmpty())
                 .Select(x => x!);
         }
         [DebuggerStepThrough]
         public static IEnumerable<string> WhereNotNullOrWhiteSpace(this IEnumerable<string?> source)
         {
             return source
-                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Where(x => !x.IsNullOrWhiteSpace())
                 .Select(x => x!);
         }
     }

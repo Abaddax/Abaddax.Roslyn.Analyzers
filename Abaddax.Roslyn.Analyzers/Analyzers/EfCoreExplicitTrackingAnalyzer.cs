@@ -28,7 +28,12 @@ namespace Abaddax.Roslyn.Analyzers.Analyzers
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
 
-            context.RegisterSyntaxNodeAction(AnalyzeInvocation, SyntaxKind.InvocationExpression);
+            context.RegisterCompilationStartAction(context =>
+            {
+                if (!context.Compilation.IsEfCoreAvailable())
+                    return;
+                context.RegisterSyntaxNodeAction(AnalyzeInvocation, SyntaxKind.InvocationExpression);
+            });
         }
 
         private static void AnalyzeInvocation(SyntaxNodeAnalysisContext context)

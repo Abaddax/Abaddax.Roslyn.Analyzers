@@ -59,7 +59,7 @@ namespace Abaddax.Roslyn.Analyzers.Analyzers
                 .Select(x => x.Value.ConstantValue.Value as string)
                 .FirstOrDefault();
 
-            if (string.IsNullOrWhiteSpace(justification) || _DefaultJustificationRegex.IsMatch(justification))
+            if (justification.IsNullOrWhiteSpace() || _DefaultJustificationRegex.IsMatch(justification))
             {
                 // Missing justification.
                 var checkId = attributeArgs.OfType<IArgumentOperation>()
@@ -69,9 +69,9 @@ namespace Abaddax.Roslyn.Analyzers.Analyzers
                     .FirstOrDefault();
                 // VisualStudio generates '[SuppressMessage("{Category}", "{DiagnosticId}:{Description}", Justification = "<pending>")' by default
                 // -> extract the diagnostic-id
-                if (checkId != null && checkId.Contains(":"))
+                if (checkId != null && checkId.Contains(':'))
                     checkId = checkId.Split(':')[0];
-                if (string.IsNullOrWhiteSpace(checkId))
+                if (checkId.IsNullOrWhiteSpace())
                     checkId = "-";
                 var diagnostic = Diagnostic.Create(_Rule, attribute.GetLocation(), checkId);
                 context.ReportDiagnostic(diagnostic);
@@ -135,7 +135,7 @@ namespace Abaddax.Roslyn.Analyzers.Analyzers
                     .TrimStart()
                     .TrimStart('/')
                     .Trim();
-                if (string.IsNullOrWhiteSpace(justification))
+                if (justification.IsNullOrWhiteSpace())
                 {
                     // Missing justification.
                     var suppressedDiagnostics = string.Join(";", errorCodes);

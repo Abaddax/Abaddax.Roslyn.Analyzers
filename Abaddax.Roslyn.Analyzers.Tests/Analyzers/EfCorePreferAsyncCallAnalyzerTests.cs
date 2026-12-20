@@ -2,6 +2,7 @@ using Abaddax.Roslyn.Analyzers.Analyzers;
 using Abaddax.Roslyn.Analyzers.Tests.Common;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
+using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
 
 namespace Abaddax.Roslyn.Analyzers.Tests.Analyzers
@@ -16,7 +17,7 @@ namespace Abaddax.Roslyn.Analyzers.Tests.Analyzers
                 global using System.Linq;
                 global using System.Threading.Tasks;
                 """);
-
+            state.AdditionalReferences.Add(MetadataReference.CreateFromFile(typeof(DbContext).Assembly.Location));
             base.SetupTestState(state);
         }
 

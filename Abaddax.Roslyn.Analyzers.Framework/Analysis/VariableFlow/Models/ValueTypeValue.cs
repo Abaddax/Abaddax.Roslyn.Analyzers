@@ -99,13 +99,13 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow.Models
         {
             var sb = new StringBuilder();
             sb.Append("ValueType: ");
-            sb.Append("{");
+            sb.Append('{');
             sb.Append(string.Join(", ", Fields.Select(x => $"{x.Key}:{x.Value}")));
-            sb.Append("}");
+            sb.Append('}');
 
             sb.Append(" (");
             sb.Append(string.Join(", ", PossibleValues));
-            sb.Append(")");
+            sb.Append(')');
             return sb.ToString();
         }
     }

@@ -37,6 +37,8 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
 
         public override void ReportSuppressions(SuppressionAnalysisContext context)
         {
+            if (!context.Compilation.IsEfCoreAvailable())
+                return;
             foreach (var diagnostic in context.ReportedDiagnostics)
             {
                 if (!SupportedSuppressions.Any(x => x.SuppressedDiagnosticId == diagnostic.Id))
@@ -219,10 +221,25 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
                                 isCalledFromDbContext = true;
                                 break;
                             }
-                            propertyChain.Add(property.Name);
+                            // Skip Task/ValueTask Result-Property, as they are not part of the query
+                            if (!IsTaskResult(property))
+                            {
+                                propertyChain.Add(property.Name);
+                            }
                         }
                         origin = parentMemberAccess.Receiver;
                         continue;
+
+                        static bool IsTaskResult(IPropertySymbol property)
+                        {
+                            if (property.Name != "Result")
+                                return false;
+                            if (property.ContainingType.HasName("Task", "System.Threading.Tasks"))
+                                return true;
+                            if (property.ContainingType.HasName("ValueTask", "System.Threading.Tasks"))
+                                return true;
+                            return false;
+                        }
                     }
                     case InvocationSyntaxExpressionOrigin invocation when
                         invocation.Invocation.Expression is MemberAccessExpressionSyntax methodAccess:
@@ -317,7 +334,7 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
                                 if (method.HasName("Include", "Microsoft.EntityFrameworkCore", "EntityFrameworkQueryableExtensions"))
                                 {
                                     var propertyName = GetIncludedProperty(invocation);
-                                    if (propertyName != null && !string.IsNullOrWhiteSpace(propertyName))
+                                    if (!propertyName.IsNullOrWhiteSpace())
                                         currentPropertyChain.Insert(0, propertyName);
 
                                     //Start new include chain
@@ -327,7 +344,7 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
                                 else if (method.HasName("ThenInclude", "Microsoft.EntityFrameworkCore", "EntityFrameworkQueryableExtensions"))
                                 {
                                     var propertyName = GetIncludedProperty(invocation);
-                                    if (propertyName != null && !string.IsNullOrWhiteSpace(propertyName))
+                                    if (!propertyName.IsNullOrWhiteSpace())
                                         currentPropertyChain.Insert(0, propertyName);
                                 }
                                 else if (method.HasName("Select", "System.Linq", "Queryable") || method.HasName("SelectMany", "System.Linq", "Queryable"))
@@ -335,7 +352,7 @@ namespace Abaddax.Roslyn.Analyzers.Suppressors
                                     var propertyName = GetSelectProperty(invocation);
                                     if (propertyName == null)
                                         return false; //Unsupported Select syntax -> abort
-                                    if (propertyName != null && !string.IsNullOrWhiteSpace(propertyName))
+                                    if (!propertyName.IsNullOrWhiteSpace())
                                         selectPropertyChain.Insert(0, propertyName);
                                 }
                                 else if (method.GetReturnTypeAttributes(AttributeHelper.IsEfCorePropertyIncludedAttribute).Any())
