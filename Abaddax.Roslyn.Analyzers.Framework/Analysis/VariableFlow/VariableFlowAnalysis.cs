@@ -20,7 +20,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
             SyntaxNode methodBody,
             SemanticModel semanticModel,
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? knownArguments,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null)
         {
             var methodSymbol = methodBody.GetContainingMethodSymbol(semanticModel, cancellationToken);
             if (methodSymbol == null)
@@ -37,17 +38,26 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                 if (cfg == null)
                     return null;
             }
-            return RunAnalysis(methodSymbol, cfg, semanticModel, knownArguments, cancellationToken);
+            return RunAnalysis(methodSymbol, cfg, semanticModel, knownArguments, cancellationToken,
+                analysisCache: analysisCache);
         }
         public static VariableFlowState? RunAnalysis(
             IMethodSymbol methodSymbol,
             ControlFlowGraph cfg,
             SemanticModel semanticModel,
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? knownArguments,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null)
         {
             try
             {
+                // Find already computed results in cache
+                if (analysisCache != null &&
+                    analysisCache.TryGetCachedVariableFlowResult(methodSymbol, knownArguments, out var cachedResult))
+                {
+                    return cachedResult;
+                }
+
                 // Prefill "empty" state with the static and "this" instance
                 var emptyState = ProgramState.Empty;
                 emptyState = emptyState.Allocate(AccessPathRoot.Static(methodSymbol.ContainingType), methodSymbol.ContainingType, null);
@@ -58,7 +68,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                 if (knownArguments != null)
                     emptyState = InjectKnownArguments(emptyState, knownArguments);
 
-                return RunAnalysisInternal(
+                var result = RunAnalysisInternal(
                     new VariableFlowAnalysisContext()
                     {
                         CFG = cfg,
@@ -68,6 +78,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
                         EmptyState = emptyState
                     },
                     cancellationToken);
+                analysisCache?.CacheVariableFlowResult(methodSymbol, knownArguments, result);
+                return result;
             }
             catch (Exception ex)
             {
@@ -75,6 +87,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.VariableFlow
 #if DEBUG
                 throw;
 #else
+                analysisCache?.CacheVariableFlowResult(methodSymbol, knownArguments, null);
                 return null;
 #endif
             }

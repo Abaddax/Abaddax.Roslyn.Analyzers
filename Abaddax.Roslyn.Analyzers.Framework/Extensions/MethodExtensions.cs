@@ -17,7 +17,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Extensions
         }
 
         /// <summary>
-        /// Checks if the <paramref name="method"/> return a <see cref="Task"/>, <see cref="ValueTask"/> or <see cref="IAsyncEnumerable"/>
+        /// Checks if the <paramref name="method"/> return a <see cref="Task"/>, <see cref="ValueTask"/> or <see href="https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.iasyncenumerable-1">IAsyncEnumerable</see>
         /// </summary>
         public static bool IsAsyncCompatibleReturnType(this IMethodSymbol method)
         {

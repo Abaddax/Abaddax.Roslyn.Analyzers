@@ -20,7 +20,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Extensions
         }
 
         /// <summary>
-        /// Tries to get the sub CFG of <see cref="ControlFlowGraph"> for the given <paramref name="localMethod"/>
+        /// Tries to get the sub CFG of <see cref="ControlFlowGraph"/> for the given <paramref name="localMethod"/>
         /// </summary>
         public static ControlFlowGraph? GetLocalFunctionCfg(this ControlFlowGraph cfg,
             IMethodSymbol localMethod,

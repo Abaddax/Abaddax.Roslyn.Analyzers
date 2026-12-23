@@ -7,6 +7,7 @@
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <PackageId>Abaddax.Roslyn.Analyzers.Framework</PackageId>
     <PackageTags>Abaddax.Roslyn.Analyzers, analyzers</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <PropertyGroup Condition="$(Configuration)=='Debug'">

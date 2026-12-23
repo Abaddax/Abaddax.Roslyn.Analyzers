@@ -2,6 +2,7 @@ using Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin.Models;
 using Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow;
 using Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow.Models;
 using Abaddax.Roslyn.Analyzers.Framework.Extensions;
+using Abaddax.Roslyn.Analyzers.Framework.Models;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -18,9 +19,12 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
             ExpressionSyntax expression,
             SemanticModel semanticModel,
             CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null,
             TraverseCallback? onTraverseCallback = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            analysisCache ??= new();
 
             if (!semanticModel.HasSameSyntaxTree(expression))
             {
@@ -39,6 +43,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
                 return expression;
 
             var lastAssignment = MethodFlowAnalysis.TraverseAssignments(operation, semanticModel, cancellationToken,
+                analysisCache: analysisCache,
                 onTraverseCallback: onTraverseCallback);
             // Break infinite recursion
             if (lastAssignment == null || expression == lastAssignment.Syntax)
@@ -56,6 +61,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
                 return expression;
 
             return TraverseAssignments(lastAssignmentExpression, semanticModel, cancellationToken,
+                analysisCache: analysisCache,
                 onTraverseCallback: onTraverseCallback);
         }
 
@@ -68,12 +74,16 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
             ExpressionSyntax expression,
             SemanticModel semanticModel,
             CancellationToken cancellationToken,
+              AnalysisCache? analysisCache = null,
             TraverseCallback? onTraverseCallback = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            analysisCache ??= new();
+
             // Unwrap forwarded variable assignments. var x = Func(); var y = x -> y = Func()
             expression = TraverseAssignments(expression, semanticModel, cancellationToken,
+                analysisCache: analysisCache,
                 onTraverseCallback: onTraverseCallback)
                 .IgnoreCastsAndNullSuppressions();
 
@@ -91,6 +101,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
                 case MemberAccessExpressionSyntax memberAccess:
                 {
                     var receiver = TryExpand(memberAccess.Expression, semanticModel, cancellationToken,
+                        analysisCache: analysisCache,
                         onTraverseCallback: onTraverseCallback);
                     if (receiver == null)
                         return null;
@@ -103,13 +114,15 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
                 case ElementAccessExpressionSyntax elementAccess:
                 {
                     var receiver = TryExpand(elementAccess.Expression, semanticModel, cancellationToken,
-                         onTraverseCallback: onTraverseCallback);
+                        analysisCache: analysisCache,
+                        onTraverseCallback: onTraverseCallback);
                     return receiver;
                 }
                 // Unwrap awaits
                 case AwaitExpressionSyntax asyncAccess:
                 {
                     var receiver = TryExpand(asyncAccess.Expression, semanticModel, cancellationToken,
+                        analysisCache: analysisCache,
                         onTraverseCallback: onTraverseCallback);
                     if (receiver == null)
                         return null;
@@ -119,6 +132,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.ExpressionOrigin
                 case InvocationExpressionSyntax invocation:
                 {
                     var receiver = TryExpand(invocation.Expression, semanticModel, cancellationToken,
+                        analysisCache: analysisCache,
                         onTraverseCallback: onTraverseCallback);
                     if (receiver == null)
                         return new SyntaxExpressionOrigin(expression);

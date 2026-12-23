@@ -18,7 +18,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
         public static IEnumerable<IOperation> GetPossibleReturnValues(
             IInvocationOperation invocation,
             SemanticModel semanticModel,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null)
         {
             var callStack = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
             return GetPossibleReturnValuesInternal(
@@ -28,6 +29,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 outerArguments: null,
                 callStack: callStack,
                 maxCallStackDepth: _MaxCallStackDepth,
+                analysisCache: analysisCache ?? new(),
                 cancellationToken);
         }
 
@@ -35,7 +37,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IInvocationOperation invocation,
             IArgumentOperation outArgument,
             SemanticModel semanticModel,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null)
         {
             var callStack = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
             return GetPossibleOutParameterValuesInternal(
@@ -46,13 +49,15 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 outerArguments: null,
                 callStack: callStack,
                 maxCallStackDepth: _MaxCallStackDepth,
+                analysisCache: analysisCache ?? new(),
                 cancellationToken);
         }
 
         public static IEnumerable<IOperation> GetPossibleLastAssignment(
             IOperation variable,
             SemanticModel semanticModel,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null)
         {
             var callStack = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
             return GetPossibleLastAssignmentInternal(
@@ -62,6 +67,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 outerArguments: null,
                 callStack: callStack,
                 maxCallStackDepth: _MaxCallStackDepth,
+                analysisCache: analysisCache ?? new(),
                 cancellationToken);
         }
 
@@ -69,6 +75,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IOperation operation,
             SemanticModel semanticModel,
             CancellationToken cancellationToken,
+            AnalysisCache? analysisCache = null,
             TraverseCallback? onTraverseCallback = null)
         {
             var callStack = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
@@ -82,12 +89,13 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 callStackInfo: callStackInfo,
                 maxCallStackDepth: _MaxCallStackDepth,
                 onTraverseCallback: onTraverseCallback,
+                analysisCache: analysisCache ?? new(),
                 cancellationToken);
         }
 
         #region Internal
         /// <summary>
-        /// Internal resolver for <see cref="GetPossibleReturnValues(IInvocationOperation, SemanticModel, CancellationToken)"/>
+        /// Internal resolver for <see cref="GetPossibleReturnValues(IInvocationOperation, SemanticModel, CancellationToken, AnalysisCache)"/>
         /// </summary>
         /// <remarks>Also traverses local function</remarks>
         private static IEnumerable<IOperation> GetPossibleReturnValuesInternal(
@@ -97,6 +105,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? outerArguments,
             HashSet<IMethodSymbol> callStack,
             ushort maxCallStackDepth,
+            AnalysisCache analysisCache,
             CancellationToken cancellationToken)
         {
             IMethodSymbol targetMethod = invocation.TargetMethod;
@@ -151,7 +160,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     {
                         if (op is IReturnOperation returnOp && returnOp.ReturnedValue != null)
                         {
-                            foreach (var res in ResolveReturnedValue(returnOp.ReturnedValue, semanticModel, cfg, knownArguments, callStack, maxCallStackDepth, cancellationToken))
+                            foreach (var res in ResolveReturnedValue(returnOp.ReturnedValue, semanticModel, cfg, knownArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                                 yield return res;
                         }
                     }
@@ -160,7 +169,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     if (block.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return &&
                         block.BranchValue != null)
                     {
-                        foreach (var res in ResolveReturnedValue(block.BranchValue, semanticModel, cfg, knownArguments, callStack, maxCallStackDepth, cancellationToken))
+                        foreach (var res in ResolveReturnedValue(block.BranchValue, semanticModel, cfg, knownArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                             yield return res;
                     }
                 }
@@ -172,7 +181,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             }
         }
         /// <summary>
-        /// Internal resolver for <see cref="GetPossibleOutParameterValues(IInvocationOperation, IArgumentOperation, SemanticModel, CancellationToken)"/>
+        /// Internal resolver for <see cref="GetPossibleOutParameterValues(IInvocationOperation, IArgumentOperation, SemanticModel, CancellationToken, AnalysisCache)"/>
         /// </summary>
         /// <remarks>Also traverses local function</remarks>
         private static IEnumerable<IOperation> GetPossibleOutParameterValuesInternal(
@@ -183,6 +192,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? outerArguments,
             HashSet<IMethodSymbol> callStack,
             ushort maxCallStackDepth,
+            AnalysisCache analysisCache,
             CancellationToken cancellationToken)
         {
             var targetMethod = invocation.TargetMethod;
@@ -224,7 +234,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     cfg,
                     semanticModel,
                     knownArguments,
-                    cancellationToken);
+                    cancellationToken,
+                    analysisCache: analysisCache);
                 if (variableFlow == null)
                     yield break;
 
@@ -236,7 +247,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
 
                 foreach (var possibleOutValue in possibleOutValues)
                 {
-                    foreach (var res in ResolveReturnedValue(possibleOutValue, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, cancellationToken))
+                    foreach (var res in ResolveReturnedValue(possibleOutValue, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                         yield return res;
                 }
             }
@@ -247,7 +258,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             }
         }
         /// <summary>
-        /// Internal resolver for <see cref="GetPossibleLastAssignment(IOperation, SemanticModel, CancellationToken)"/>
+        /// Internal resolver for <see cref="GetPossibleLastAssignment(IOperation, SemanticModel, CancellationToken, AnalysisCache)"/>
         /// </summary>
         /// <remarks>Also traverses local function</remarks>
         private static IEnumerable<IOperation> GetPossibleLastAssignmentInternal(
@@ -257,6 +268,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? outerArguments,
             HashSet<IMethodSymbol> callStack,
             ushort maxCallStackDepth,
+            AnalysisCache analysisCache,
             CancellationToken cancellationToken)
         {
             if (variable.Syntax is not ExpressionSyntax expression)
@@ -299,7 +311,8 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 cfg,
                 semanticModel,
                 outerArguments,
-                cancellationToken);
+                cancellationToken,
+                analysisCache: analysisCache);
             if (variableFlow == null)
                 yield break;
 
@@ -311,12 +324,12 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
 
             foreach (var possibleValue in possibleValues)
             {
-                foreach (var res in ResolveReturnedValue(possibleValue, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, cancellationToken))
+                foreach (var res in ResolveReturnedValue(possibleValue, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                     yield return res;
             }
         }
         /// <summary>
-        /// Internal resolver for <see cref= TraverseAssignments(IOperation, SemanticModel, CancellationToken)"/>
+        /// Internal resolver for <see cref="TraverseAssignments(IOperation, SemanticModel, CancellationToken, AnalysisCache?, TraverseCallback?)"/>
         /// </summary>
         private static IOperation TraverseAssignmentsInternal(
             IOperation operation,
@@ -327,6 +340,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             Stack<TraversalStackInfo> callStackInfo,
             ushort maxCallStackDepth,
             TraverseCallback? onTraverseCallback,
+            AnalysisCache analysisCache,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -358,7 +372,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     return operation;
 
                 // Check for possible return values
-                var lastAssignments = GetPossibleReturnValuesInternal(invocation, semanticModel, cfg: null, outerArguments, callStack, maxCallStackDepth, cancellationToken);
+                var lastAssignments = GetPossibleReturnValuesInternal(invocation, semanticModel, cfg: null, outerArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken);
                 var lastAssignment = lastAssignments.ExactlyOneOrDefault();
                 if (lastAssignment == null)
                     return operation;
@@ -395,7 +409,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 }
 
                 // Traverse function call with all the currently known parameters
-                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, cancellationToken);
+                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, analysisCache, cancellationToken);
             }
             else if (operation.Parent is IArgumentOperation argument &&
                 argument.Parameter?.RefKind is RefKind.Out or RefKind.Ref &&
@@ -407,7 +421,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     return operation;
 
                 // Check for possible out values
-                var lastAssignments = GetPossibleOutParameterValuesInternal(outInvocation, argument, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, cancellationToken);
+                var lastAssignments = GetPossibleOutParameterValuesInternal(outInvocation, argument, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken);
                 var lastAssignment = lastAssignments.ExactlyOneOrDefault();
                 if (lastAssignment == null)
                     return operation;
@@ -444,11 +458,11 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                 }
 
                 // Traverse function call with all the currently known parameters
-                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, cancellationToken);
+                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, analysisCache, cancellationToken);
             }
             else
             {
-                var lastAssignments = GetPossibleLastAssignmentInternal(operation, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, cancellationToken);
+                var lastAssignments = GetPossibleLastAssignmentInternal(operation, semanticModel, cfg, outerArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken);
                 var lastAssignment = lastAssignments.ExactlyOneOrDefault();
                 if (lastAssignment == null)
                 {
@@ -490,7 +504,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
 
                     lastAssignment = possibleCallingOperation.CallerParamRef;
                 }
-                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, cancellationToken);
+                return TraverseAssignmentsInternal(lastAssignment, semanticModel, cfg, outerArguments, callStack, callStackInfo, maxCallStackDepth, onTraverseCallback, analysisCache, cancellationToken);
             }
         }
 
@@ -506,6 +520,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
             IReadOnlyDictionary<IParameterSymbol, ParameterValue>? currentArguments,
             HashSet<IMethodSymbol> callStack,
             ushort maxCallStackDepth,
+            AnalysisCache analysisCache,
             CancellationToken cancellationToken)
         {
             if (op == null)
@@ -518,7 +533,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     parameter.Parameter.RefKind is not RefKind.Out and not RefKind.Ref &&
                     currentArguments.TryGetValue(parameter.Parameter, out var parameterValue))
                 {
-                    foreach (var result in ResolveReturnedValue(parameterValue.Parameter, semanticModel, currentCfg, currentArguments, callStack, maxCallStackDepth, cancellationToken))
+                    foreach (var result in ResolveReturnedValue(parameterValue.Parameter, semanticModel, currentCfg, currentArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                         yield return result;
                     yield break; // We successfully stepped in, bail out here.
                 }
@@ -533,7 +548,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     var localCfg = currentCfg.GetLocalFunctionCfg(invocation.TargetMethod, cancellationToken);
                     if (localCfg != null)
                     {
-                        foreach (var result in GetPossibleReturnValuesInternal(invocation, semanticModel, localCfg, currentArguments, callStack, maxCallStackDepth, cancellationToken))
+                        foreach (var result in GetPossibleReturnValuesInternal(invocation, semanticModel, localCfg, currentArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                             yield return result;
                         yield break; // We successfully stepped in, bail out here.
                     }
@@ -551,7 +566,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Analysis.MethodFlow
                     var localCfg = currentCfg.GetLocalFunctionCfg(invocation.TargetMethod, cancellationToken);
                     if (localCfg != null)
                     {
-                        foreach (var result in GetPossibleOutParameterValuesInternal(invocation, argument, semanticModel, localCfg, currentArguments, callStack, maxCallStackDepth, cancellationToken))
+                        foreach (var result in GetPossibleOutParameterValuesInternal(invocation, argument, semanticModel, localCfg, currentArguments, callStack, maxCallStackDepth, analysisCache, cancellationToken))
                             yield return result;
                         yield break; // We successfully stepped in, bail out here.
                     }

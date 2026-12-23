@@ -14,7 +14,7 @@ namespace Abaddax.Roslyn.Analyzers.Framework.Extensions
         }
 
         /// <summary>
-        /// Tries to create a <see cref="ControlFlowGraph"> for the given <paramref name="operation"/>
+        /// Tries to create a <see cref="ControlFlowGraph"/> for the given <paramref name="operation"/>
         /// </summary>
         public static ControlFlowGraph? GetControlFlowGraph(this IOperation operation,
             CancellationToken cancellationToken)

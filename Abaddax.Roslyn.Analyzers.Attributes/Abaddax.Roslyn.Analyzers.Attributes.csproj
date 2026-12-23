@@ -5,6 +5,7 @@
     <LangVersion>latest</LangVersion>
     <PackageId>Abaddax.Roslyn.Analyzers.Attributes</PackageId>
     <PackageTags>Abaddax.Roslyn.Analyzers, analyzers</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
